@@ -87,6 +87,24 @@ class AgentOrchestrator:
             }
         }
 
+        # Check for conversational greetings
+        greetings = ["hello", "hi", "hey", "good morning", "good afternoon", "howdy", "greetings"]
+        clean_q = re.sub(r"[^\w\s]", "", query.lower()).strip()
+        if clean_q in greetings:
+            user_info = tool_service.verify_user(effective_user_id)
+            user_name = user_info.get("name", "there")
+            user_tier = user_info.get("tier", "Pro")
+            welcome_text = (
+                f"Hello {user_name}! 👋 I'm your Loopp Support AI Assistant, and I have your **{user_tier} Plan** verified.\n\n"
+                f"How can I help you today? You can ask me to:\n"
+                f"- **Process a refund or credit adjustment**\n"
+                f"- **Review your tier SLA and support channels**\n"
+                f"- **Resolve billing or invoice questions**"
+            )
+            yield {"event": "token", "data": {"content": welcome_text}}
+            yield {"event": "done", "data": {"status": "completed", "session_id": session.session_id}}
+            return
+
         # Check Confidence Guardrail
         if guardrail_triggered:
             ticket_id = f"TICK-CONF-{uuid.uuid4().hex[:5].upper()}"

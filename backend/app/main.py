@@ -22,6 +22,21 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.get("/")
+async def root():
+    return {
+        "service": "Loopp Customer Support AI Agent API",
+        "status": "online",
+        "documentation": "/docs",
+        "health_check": "/api/health",
+        "endpoints": {
+            "chat_stream": "POST /api/chat/stream",
+            "mock_users": "GET /api/users",
+            "tier_policies": "GET /api/policies",
+            "session_traces": "GET /api/traces/{session_id}"
+        }
+    }
+
 @app.get("/api/health")
 async def health_check():
     return {
