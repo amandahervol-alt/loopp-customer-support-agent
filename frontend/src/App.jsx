@@ -98,12 +98,15 @@ export default function App() {
     return () => cancelAnimationFrame(animationFrameId);
   }, [voiceMode, isListening, isSpeaking]);
 
+  const silenceTimerRef = useRef(null);
+  const speechTranscriptRef = useRef("");
+  const isSendingRef = useRef(false);
+
   // Robust Speech Interruption & Audio Control
   const stopSpeaking = () => {
     try {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
-        // Chrome bug workaround: toggling pause/resume forces immediate buffer flush
         window.speechSynthesis.resume();
         window.speechSynthesis.cancel();
       }
@@ -120,25 +123,50 @@ export default function App() {
     }
 
     stopSpeaking();
+    speechTranscriptRef.current = "";
 
     try {
+      if (recognitionRef.current) {
+        try { recognitionRef.current.abort(); } catch (e) {}
+      }
+
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       const recognition = new SpeechRecognition();
-      recognition.continuous = false;
-      recognition.interimResults = false;
+      recognition.continuous = true;
+      recognition.interimResults = true;
       recognition.lang = 'en-US';
 
-      recognition.onstart = () => setIsListening(true);
-      recognition.onresult = (event) => {
-        const transcript = event.results[0][0].transcript;
-        setIsListening(false);
-        handleSend(transcript);
+      recognition.onstart = () => {
+        setIsListening(true);
+        setCurrentStep({ title: "Listening", message: "Speak your request... Click mic or pause when done." });
       };
+
+      recognition.onresult = (event) => {
+        let fullTranscript = "";
+        for (let i = 0; i < event.results.length; i++) {
+          fullTranscript += event.results[i][0].transcript + " ";
+        }
+        fullTranscript = fullTranscript.trim();
+        speechTranscriptRef.current = fullTranscript;
+        setInput(fullTranscript);
+
+        // Reset silence timer - wait 1.8 seconds of silence before auto-submitting
+        if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+        silenceTimerRef.current = setTimeout(() => {
+          submitSpeechInput();
+        }, 1800);
+      };
+
       recognition.onerror = (e) => {
         console.warn("Speech recognition error:", e);
+        if (e.error !== 'no-speech') {
+          setIsListening(false);
+        }
+      };
+
+      recognition.onend = () => {
         setIsListening(false);
       };
-      recognition.onend = () => setIsListening(false);
 
       recognitionRef.current = recognition;
       recognition.start();
@@ -148,15 +176,27 @@ export default function App() {
     }
   };
 
+  const submitSpeechInput = () => {
+    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+    const finalQuery = speechTranscriptRef.current.trim() || input.trim();
+    if (recognitionRef.current) {
+      try { recognitionRef.current.stop(); } catch (e) {}
+    }
+    setIsListening(false);
+
+    if (finalQuery && !isSendingRef.current && !isStreaming) {
+      handleSend(finalQuery);
+    }
+  };
+
   const interruptAgent = () => {
+    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
     stopSpeaking();
-    setCurrentStep({ title: "Interrupted by User", message: "Agent speech halted immediately. Ready for input." });
     if (recognitionRef.current) {
       try { recognitionRef.current.abort(); } catch (e) {}
     }
-    setTimeout(() => {
-      startListening();
-    }, 150);
+    setIsListening(false);
+    setCurrentStep({ title: "Interrupted by User", message: "Agent speech halted immediately. Standby for input." });
   };
 
   // Keyboard shortcut: Spacebar or Escape instantly interrupts agent when speaking
@@ -181,10 +221,8 @@ export default function App() {
     }
 
     if (isListening) {
-      try {
-        recognitionRef.current?.stop();
-      } catch (e) {}
-      setIsListening(false);
+      // User clicked mic to finish speaking and submit
+      submitSpeechInput();
       return;
     }
 
@@ -217,7 +255,8 @@ export default function App() {
 
   const handleSend = async (textToSend) => {
     const query = (textToSend || input).trim();
-    if (!query || isStreaming) return;
+    if (!query || isStreaming || isSendingRef.current) return;
+    isSendingRef.current = true;
 
     setInput("");
     setIsStreaming(true);
@@ -324,6 +363,8 @@ export default function App() {
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         }
       ]);
+    } finally {
+      isSendingRef.current = false;
     }
   };
 
@@ -387,7 +428,14 @@ export default function App() {
               onClick={() => {
                 const next = !voiceMode;
                 setVoiceMode(next);
-                if (!next && synthRef.current?.speaking) synthRef.current.cancel();
+                if (!next) {
+                  stopSpeaking();
+                  if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+                  if (recognitionRef.current) {
+                    try { recognitionRef.current.abort(); } catch (e) {}
+                  }
+                  setIsListening(false);
+                }
               }}
               className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
                 voiceMode
