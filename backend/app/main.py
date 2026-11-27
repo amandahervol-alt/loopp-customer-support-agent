@@ -22,8 +22,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-@app.get("/")
-async def root():
+import os
+from fastapi.staticfiles import StaticFiles
+
+@app.get("/api/info")
+async def api_info():
     return {
         "service": "Loopp Customer Support AI Agent API",
         "status": "online",
@@ -98,3 +101,15 @@ async def get_session_traces(session_id: str):
     if not session:
         return []
     return [t.model_dump() for t in session.traces]
+
+# Mount frontend production build if available
+frontend_dist = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "dist"))
+if not os.path.exists(frontend_dist):
+    frontend_dist = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dist"))
+
+if os.path.exists(frontend_dist):
+    app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="frontend")
+else:
+    @app.get("/")
+    async def fallback_root():
+        return {"status": "online", "message": "Backend API active. Frontend dist not found."}

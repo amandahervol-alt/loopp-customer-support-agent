@@ -5,7 +5,8 @@ import {
   X, RefreshCw, Volume2, ArrowUpRight, Terminal, UserCheck, FileText, Sliders
 } from 'lucide-react';
 
-const API_BASE = "http://localhost:8000";
+// Seamless API Base: Uses environment variable if set, localhost:8000 during Vite dev, or same-origin in production
+const API_BASE = import.meta.env.VITE_API_URL || (typeof window !== "undefined" && window.location.port === "5173" ? "http://localhost:8000" : "");
 
 const MOCK_USERS = [
   { id: "usr_pro_2", name: "Alex Rivera", tier: "Pro", cap: "$250.00" },
