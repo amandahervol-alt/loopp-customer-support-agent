@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Bot, User, Mic, MicOff, Send, Activity, ShieldAlert, CheckCircle2,
   AlertTriangle, Clock, Coins, Database, Layers, Sparkles, ChevronRight,
-  X, RefreshCw, Volume2, ArrowUpRight, Terminal, UserCheck, FileText, Sliders
+  X, RefreshCw, Volume2, VolumeX, Square, ArrowUpRight, Terminal, UserCheck, FileText, Sliders
 } from 'lucide-react';
 
 // Seamless API Base: Uses environment variable if set, localhost:8000 during Vite dev, or same-origin in production
@@ -98,59 +98,121 @@ export default function App() {
     return () => cancelAnimationFrame(animationFrameId);
   }, [voiceMode, isListening, isSpeaking]);
 
-  // Web Speech API for voice interactions & interruption
-  const toggleListening = () => {
+  // Robust Speech Interruption & Audio Control
+  const stopSpeaking = () => {
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        // Chrome bug workaround: toggling pause/resume forces immediate buffer flush
+        window.speechSynthesis.resume();
+        window.speechSynthesis.cancel();
+      }
+    } catch (e) {
+      console.warn("Speech cancellation error:", e);
+    }
+    setIsSpeaking(false);
+  };
+
+  const startListening = () => {
     if (!('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) {
-      alert("Speech recognition is not supported in this browser. Please use Chrome/Edge.");
+      alert("Speech recognition is not supported in this browser. Please use Chrome or Edge.");
+      return;
+    }
+
+    stopSpeaking();
+
+    try {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const recognition = new SpeechRecognition();
+      recognition.continuous = false;
+      recognition.interimResults = false;
+      recognition.lang = 'en-US';
+
+      recognition.onstart = () => setIsListening(true);
+      recognition.onresult = (event) => {
+        const transcript = event.results[0][0].transcript;
+        setIsListening(false);
+        handleSend(transcript);
+      };
+      recognition.onerror = (e) => {
+        console.warn("Speech recognition error:", e);
+        setIsListening(false);
+      };
+      recognition.onend = () => setIsListening(false);
+
+      recognitionRef.current = recognition;
+      recognition.start();
+    } catch (err) {
+      console.warn("Recognition start failed:", err);
+      setIsListening(false);
+    }
+  };
+
+  const interruptAgent = () => {
+    stopSpeaking();
+    setCurrentStep({ title: "Interrupted by User", message: "Agent speech halted immediately. Ready for input." });
+    if (recognitionRef.current) {
+      try { recognitionRef.current.abort(); } catch (e) {}
+    }
+    setTimeout(() => {
+      startListening();
+    }, 150);
+  };
+
+  // Keyboard shortcut: Spacebar or Escape instantly interrupts agent when speaking
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (isSpeaking && (e.code === 'Space' || e.key === 'Escape')) {
+        const tag = document.activeElement?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+          e.preventDefault();
+          interruptAgent();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isSpeaking, voiceMode]);
+
+  const toggleListening = () => {
+    if (isSpeaking) {
+      interruptAgent();
       return;
     }
 
     if (isListening) {
-      recognitionRef.current?.stop();
+      try {
+        recognitionRef.current?.stop();
+      } catch (e) {}
       setIsListening(false);
       return;
     }
 
-    // Interruption handling: stop any active speech if user speaks
-    if (synthRef.current?.speaking) {
-      synthRef.current.cancel();
-      setIsSpeaking(false);
-    }
-
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const recognition = new SpeechRecognition();
-    recognition.continuous = false;
-    recognition.interimResults = false;
-    recognition.lang = 'en-US';
-
-    recognition.onstart = () => setIsListening(true);
-    recognition.onresult = (event) => {
-      const transcript = event.results[0][0].transcript;
-      setIsListening(false);
-      handleSend(transcript);
-    };
-    recognition.onerror = () => setIsListening(false);
-    recognition.onend = () => setIsListening(false);
-
-    recognitionRef.current = recognition;
-    recognition.start();
+    startListening();
   };
 
   const speakText = (text) => {
-    if (!voiceMode || !synthRef.current) return;
-    synthRef.current.cancel();
+    if (!voiceMode) return;
+    stopSpeaking();
 
-    // Clean markdown for speech
-    const cleanText = text.replace(/[*#`_]/g, '');
-    const utterance = new SpeechSynthesisUtterance(cleanText);
-    utterance.rate = 1.05;
-    utterance.pitch = 1.0;
+    // Clean markdown for clear speech
+    const cleanText = text.replace(/[*#`_\[\]()]/g, '').trim();
+    if (!cleanText) return;
 
-    utterance.onstart = () => setIsSpeaking(true);
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => setIsSpeaking(false);
+    try {
+      const utterance = new SpeechSynthesisUtterance(cleanText);
+      utterance.rate = 1.05;
+      utterance.pitch = 1.0;
 
-    synthRef.current.speak(utterance);
+      utterance.onstart = () => setIsSpeaking(true);
+      utterance.onend = () => setIsSpeaking(false);
+      utterance.onerror = () => setIsSpeaking(false);
+
+      window.speechSynthesis.speak(utterance);
+    } catch (e) {
+      console.warn("Speech synthesis error:", e);
+      setIsSpeaking(false);
+    }
   };
 
   const handleSend = async (textToSend) => {
@@ -363,33 +425,58 @@ export default function App() {
             <div className="flex items-center space-x-4">
               <button
                 onClick={toggleListening}
-                className={`w-12 h-12 rounded-full flex items-center justify-center transition-all ${
+                title={isSpeaking ? "Click to interrupt agent speech (or press Space)" : isListening ? "Listening... Click to stop" : "Click to speak"}
+                className={`w-12 h-12 rounded-full flex items-center justify-center transition-all cursor-pointer ${
                   isListening
                     ? 'bg-rose-500 text-white animate-pulse shadow-lg shadow-rose-500/30'
+                    : isSpeaking
+                    ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 animate-pulse shadow-lg shadow-amber-500/40 ring-4 ring-amber-500/20'
                     : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-lg shadow-emerald-500/20'
                 }`}
               >
-                {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                {isListening ? (
+                  <MicOff className="w-5 h-5" />
+                ) : isSpeaking ? (
+                  <Square className="w-5 h-5 fill-current" />
+                ) : (
+                  <Mic className="w-5 h-5" />
+                )}
               </button>
               <div>
                 <div className="flex items-center space-x-2">
                   <span className="text-sm font-semibold text-white">
-                    {isListening ? "Listening... (Speak your request)" : isSpeaking ? "Agent Speaking... (Interrupt anytime)" : "Live Voice Standby"}
+                    {isListening
+                      ? "Listening... (Speak your request)"
+                      : isSpeaking
+                      ? "Agent Speaking... (Click or press Space to interrupt)"
+                      : "Live Voice Standby"}
                   </span>
                   {isSpeaking && (
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-400 font-medium">
-                      Interruption Enabled
-                    </span>
+                    <button
+                      onClick={interruptAgent}
+                      className="text-[11px] px-2.5 py-0.5 rounded-full bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-semibold flex items-center space-x-1 cursor-pointer transition-all animate-pulse"
+                    >
+                      <Square className="w-2.5 h-2.5 fill-current" />
+                      <span>Interrupt (Space)</span>
+                    </button>
                   )}
                 </div>
                 <p className="text-xs text-slate-400">
-                  {isListening ? "Click mic or stop speaking to submit" : "Click mic to speak, or interrupt agent while talking"}
+                  {isListening
+                    ? "Click mic or stop speaking to submit"
+                    : isSpeaking
+                    ? "Click the button or press Spacebar to immediately cut off speech"
+                    : "Click mic to speak"}
                 </p>
               </div>
             </div>
 
             {/* Active Canvas Waveform */}
-            <div className="flex-1 max-w-md mx-6">
+            <div 
+              className="flex-1 max-w-md mx-6 cursor-pointer"
+              onClick={isSpeaking ? interruptAgent : undefined}
+              title={isSpeaking ? "Click waveform to interrupt" : undefined}
+            >
               <canvas
                 ref={canvasRef}
                 width={360}
